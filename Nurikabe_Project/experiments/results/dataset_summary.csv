@@ -1,0 +1,5 @@
+name,rows,cols,clue_count,total_cells,land_cells,water_cells
+5x5 Beginner,5,5,5,25,10,15
+6x6 Classic,6,6,5,36,15,21
+7x7 Intermediate,7,7,7,49,18,31
+9x10 Assignment PDF,9,10,14,90,39,51
