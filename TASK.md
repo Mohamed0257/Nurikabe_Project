@@ -1,7 +1,7 @@
-# Member 5 — Variation Operators + GA Plots + CLI
+# Member 4 — GA Core: Population / Selection / Survivors / Elitism
 
 **المشروع:** Nurikabe Solver (Backtracking + GA + MA)
-**وزنك في التقسيم:** Algorithm 4 + Extra 6 = 10
+**وزنك في التقسيم:** Algorithm 6 + Extra 4 = 10
 
 ---
 
@@ -9,94 +9,88 @@
 
 | الملف | دورك فيه |
 |---|---|
-| `src/solvers/genetic.py` | **Owner لـ** الـ crossover (`_uniform_crossover`, `_point_crossover`, `_crossover`) والـ mutation (`_mutate`, `_swap_mutation`, `_inversion_mutation`). (Member 3 بيمسك `compute_penalty`، وMember 4 بيمسك الـ main loop والـ selection والـ survivors في نفس الملف) |
-| `src/experiments/runner.py` | **Owner لتجارب** crossover / mutation (الـ ablation) — مشترك مع Member 4 في نفس الملف |
-| `src/experiments/plotter.py` | **Owner لـ** `plot_ga_convergence` (Member 6 بيمسك `plot_ma_convergence`) |
-| `cli.py` | **Owner** — الـ CLI |
-| `context/puzzle_READ_ONLY_members1_3.py` | للقراءة — الـ encoding (الـ chromosome = الخلايا الـ unknown بترتيب الصفوف) |
+| `src/solvers/genetic.py` | **Owner لـ** الـ initial population، الـ main loop (`solve`)، الـ parent selection، الـ survivors/elitism، الـ stopping criteria. (Member 3 بيمسك `compute_penalty`، وMember 5 بيمسك الـ crossover/mutation في نفس الملف) |
+| `src/experiments/runner.py` | **Owner لتجارب** selection / elitism / population size (الـ ablation) |
+| `context/puzzle_READ_ONLY_members1_3.py` | للقراءة — الـ encoding |
 | `context/constraints_READ_ONLY_members2_3.py` | للقراءة — `evaluate_board` |
-| `context/memetic_READ_ONLY_member6.py` | للقراءة — **الـ MA بيورّث من `GeneticSolver`** فبيستخدم نفس الـ operators |
-| `context/convergence_history.json` + `convergence_plot.png` | مدخلات ومخرجات الـ plotter الحالية |
+| `context/memetic_READ_ONLY_member6.py` | للقراءة — **الـ MA بيورّث من `GeneticSolver`**، يعني أي تغيير في الـ main loop بيأثر عليه |
+| `context/plotter_READ_ONLY_members5_6.py` | للقراءة — الـ plots اللي بتقرا نتايج الـ runner |
+| `context/test_solvers_READ_ONLY.py` | للقراءة — الـ tests الحالية للـ solvers |
 | `context/benchmark_summary.csv` | نتايج الـ benchmark الحالية |
 
-> الملفات اللي تحت `src/` وكمان `cli.py` تتحط في نفس المكان جوه المشروع الأصلي (`cli.py` في الجذر). `context/` للقراءة بس.
-> ⚠️ `genetic.py` و`runner.py` مشتركين مع ناس تانية — اتفقوا مين بيعدّل أنهي دالة، وكل واحد يشتغل على نسخة وبعدين تدمجوا.
+> الملفات اللي تحت `src/` تتحط في نفس المكان جوه المشروع الأصلي. `context/` للقراءة بس.
+> ⚠️ `genetic.py` فيه 3 أشخاص شغالين عليه (3 و4 و5) — اتفقوا على مين بيعدّل أنهي دالة، وكل واحد يشتغل على branch/نسخة وبعدين تدمجوا.
 
 ---
 
 ## المهام (5 مهام + Shared)
 
-### 1) [Core] Crossover — `genetic.py`
-- الأنواع: `uniform` (mask عشوائي 50%)، و`single_point` / `two_point` / `multi_point` (3 cut points) عن طريق `CUT_POINTS`. بيتطبّقوا باحتمال `crossover_rate` (0.85)، وإلا الـ parents بتتنسخ زي ما هي.
-- **ملاحظة تصميمية:** الـ chromosome 1D بترتيب الصفوف (row-major) للخلايا الـ unknown، فـ point crossover بيقطع الـ board بشكل أفقي في الغالب، بينما uniform مفيهوش bias لموضع معين. ده أساس شرح النتايج في الـ Discussion.
-- **اسم موحّد:** الكود بيسمّيه `single_point` والـ runner والـ report بيكتبوا `1_point` — وحّدوه.
+### 1) [Core] GA core: initial population + stopping criteria + main loop — `solve`
+- **الـ initial population:** كل فرد random بكثافة BLACK = `total_water_cells / N` مقيّدة بين 0.15 و0.85 (`_initialize_population`).
+- **الـ loop:** كل generation: (1) اختيار elites، (2) توليد offspring بالـ selection + crossover + mutation (+ `_refine_chromosome` اللي في الـ GA بترجّع نفس الـ chromosome وفي الـ MA بتعمل repair + local search)، (3) تقييم الأطفال، (4) تكوين الـ population الجديدة حسب `survivor_method`.
+- **الـ stopping criteria الأربعة:** حل (`solved`)، `max_generations`، `stagnation` (بعد `stagnation_limit` generation من غير تحسّن، والعداد بيتصفّر بس لو في تحسن صارم)، `time_limit`.
+- **اللي تعمله:** وثّق الـ pseudocode والـ flowchart (Fig 8.4-b في الـ report) وراجع إنه بيطابق الكود، وإنت المسؤول عن شرحه في المناقشة.
 
-### 2) [Core] Mutation + rates — `genetic.py`
-الأنواع: `bit_flip` / `swap` / `inversion`.
+### 2) [Core] Parent selection — `genetic.py`
+- `tournament` (حجم 3 افتراضيًا) / `roulette` (احتمال ∝ `1/(1+penalty)`) / `ranking` (احتمال ∝ الـ rank).
+- **ملاحظة تفسّر نتايج الـ report:** الـ roulette بيستخدم `1/(1+penalty)`، فلما الـ penalties كبيرة (زي الـ 10x10) الفروق بين الأفراد بتتسطح تقريبًا والـ selection pressure بتضعف — ده سبب أداؤه الضعيف على الـ 10x10 (138 مقابل 52 للـ tournament). جرّب fitness scaling بسيط لو حابب تثبت التفسير ده بالأرقام.
 
-**⚠️ نقطة مهمة (مقارنة غير عادلة في التجارب الحالية):** الـ `mutation_rate` معناه حاجة مختلفة في كل نوع:
+### 3) [Core] Survivors selection + elitism — `genetic.py`
+الأنماط التلاتة (`survivor_method`):
+| النمط | بيعمل إيه |
+|---|---|
+| `elitist` | يحتفظ بأفضل `elitism_count` أفراد (2 افتراضيًا) ويكمّل باقي الـ population من الـ offspring |
+| `replace_population` | generational كامل (من غير elites) |
+| `replace_worst` | يدمج الـ population القديمة مع الـ offspring ويحتفظ بأفضل `population_size` (يعني (μ+λ))، و`elitism_count` مش بيتستخدم معاه |
 
-| النوع | معنى `mutation_rate` | مثال (N = 85) |
-|---|---|---|
-| `bit_flip` | احتمال قلب **كل gene** لوحده | بـ 0.05 → حوالي 4 genes في كل طفل |
-| `swap` | عدد الـ swaps = `max(1, round(N × rate / 2))` | بـ 0.05 → 2 swaps (والـ swap بيحافظ على عدد الـ BLACK) |
-| `inversion` | احتمال حدوث **عكس مقطع واحد** في الطفل كله | بـ 0.15 → 15% من الأطفال بس بيتغيّروا |
+### 4) [Extra] تجارب: selection / elitism / population size — `runner.py`
+- الـ `runner.py` الحالي بيشغّل الـ benchmark ثم الـ ablation (`ABLATION_PLAN`) على `medium_7x7_01` و`hard_10x10_01` بـ **seed واحد (42)**، وبيكتب `results/ablation_study.csv`.
+- **مشكلة:** الـ `results/` اللي في الـ zip مفيهاش `ablation_study.csv` ولا plots الـ GA/MA/ablation (Fig 6.3–6.5)، فلازم تشغّل `python -m src.experiments.runner` (أو `python src/experiments/runner.py`) وبعدين `plotter` عشان تتولّد.
+- **المطلوب:** ضيف دعم لعدة seeds (مثلًا `--seeds 1 2 3 4 5` أو `--num-seeds`) وسجّل المتوسط والانحراف المعياري ونسبة الـ puzzles اللي اتحلت. السطر "الاستنتاجات indicative مش statistically conclusive" في الـ report محتاج يتحول لأرقام فعلية.
+- الجداول المطلوبة منك: selection (3 قيم)، survivors/elitism (5 إعدادات في `ABLATION_PLAN`)، population size (30 / 80 / 150). ممكن تضيف elitism counts تانية (1 و3 و10).
 
-يعني مقارنة `bit_flip 0.15` بـ `inversion 0.15` في الـ report مقارنة بين شدّتين مختلفتين جدًا، وده بيفسّر جزء من الفرق في النتايج. **المطلوب:** عرّف "شدّة الـ mutation" بوحدة موحّدة (مثلًا متوسط عدد الـ genes المتغيّرة لكل طفل)، وقارن الأنواع عند نفس الشدّة. وجرّب معدلات bit_flip حوالين `1/N` (حوالي 0.012 للـ 10x10 و0.024 للـ 7x7).
+### 5) [Extra] Tuning الـ GA لحل الفشل (مع Members 3 و5)
+الأرقام الحالية: `medium_7x7_01` بيقف عند 16 (stagnation)، و`hard_10x10_01` عند 52، و`hard_10x10_02` عند 90.
 
-### 3) [Extra] تجارب crossover / mutation — `runner.py`
-- الـ `ABLATION_PLAN` الحالي بـ **seed واحد (42)**. اتفق مع Member 4 على دعم عدة seeds في الـ runner (هو بيضيفه)، وبعدين تحط تجاربك فوقه.
-- **دليل مبدئي جمعته بـ 5 seeds (3 للـ 10x10)** — `GeneticSolver` بإعدادات الـ ablation نفسها (`population_size=80`, `max_generations=150`, `mutation_rate=0.05` إلا لو مذكور، `time_limit=15`)، والأرقام هي الـ final penalty:
+**دليل مبدئي جمعته (بيانات أولية، لازم تكرّرها عندك):** `GeneticSolver` عادي، `population_size=80`، `max_generations=150`، seeds من 1 لـ 5 (3 للـ 10x10):
 
-| الإعداد | medium_7x7_01 (متوسط، اتحلت) | hard_10x10_01 (متوسط) |
-|---|---|---|
-| crossover `single_point` | 6.4 (2/5) | 60.7 |
-| crossover `two_point` | 8.8 (1/5) | 64.0 |
-| crossover `multi_point` | **3.2 (4/5)** | 70.7 |
-| crossover `uniform` | 8.8 (0/5) | 77.3 |
-| `bit_flip` 0.01 | **3.2 (3/5)** | **10.7** |
-| `bit_flip` 0.05 | 8.8 (0/5) | 77.3 |
-| `bit_flip` 0.15 | 42.0 (0/5) | 189.3 |
-| `swap` 0.05 | 4.0 (3/5) | 22.7 |
-| `inversion` 0.15 | 9.6 (0/5) | 45.3 |
+| Puzzle | الإعداد | الـ final penalties | اتحلت |
+|---|---|---|---|
+| medium_7x7_01 | elitist(2) الافتراضي | 8, 8, 12, 8, 8 | 0 / 5 |
+| medium_7x7_01 | elitist(5) | 8, 8, **0**, 8, 8 | 1 / 5 |
+| medium_7x7_01 | **replace_worst** | **0**, 8, **0**, **0**, **0** | **4 / 5** |
+| hard_10x10_01 | elitist(2) | 68, 66, 98 | 0 / 3 |
+| hard_10x10_01 | elitist(5) | 58, 48, 68 | 0 / 3 |
+| hard_10x10_01 | **replace_worst** | **16**, 34, **12** | 0 / 3 |
 
-**الخلاصة المبدئية (عيّنة صغيرة، مش نهائية):**
-- **`bit_flip 0.01` أحسن بوضوح من 0.05** على الاتنين، عكس اللي مكتوب في الـ report (إن 0.05 هو الأفضل). الإعداد الافتراضي 0.05 غالبًا عالي.
-- ترتيب الـ crossover **بيتغيّر مع الـ seeds**: الـ report بيقول إن uniform أحسن على الـ 10x10 وإن multi_point الأسوأ على 7x7، وبـ 5 seeds اتعكس الوضع. ده بيأكد إن استنتاجات الـ seed الواحد مش موثوقة، فلازم تتعاد بـ seeds أكتر قبل ما تتكتب في الـ Discussion.
-- الأرقام من جهازي (والـ penalties هي المهمة مش التوقيتات). كرّرها بنفسك بـ 5–10 seeds وسجّل المتوسط والانحراف المعياري.
+الخلاصة المبدئية: `replace_worst` أحسن بوضوح في الـ GA عبر seeds مختلفة، و`elitist(5)` اللي ظهر إنه بيحل 7x7 #1 في الـ report كان على الأرجح حظ الـ seed 42. (الأرقام دي من جهازي، فالتوقيتات عندكم هتختلف، لكن الـ penalties هي الأهم.)
 
-### 4) [Extra] GA plots — `plotter.py`
-- `plot_ga_convergence` بيرسم plot **منفصل** للـ GA (مطلوب في الـ cover sheet: separate plots للـ GA والـ MA). موجود وبيشتغل.
-- **ملاحظات على الوضع الحالي:**
-  - `MAX_CONVERGENCE_PLOTS = 6` فبيعرض 6 puzzles من الـ 8 بس (بيختار توزيع متوازن بين الأحجام).
-  - بيرسم run واحد لكل puzzle (seed واحد) من `results/convergence_history.json`.
-- **تحسينات مقترحة:** رسم كل الـ 8 puzzles، ومتوسط ± انحراف معياري عبر seeds، وعلامة واضحة على نقطة الحل، وhighlight لـ stagnation plateau، وتوحيد الـ y-axis بين الـ subplots لو بتقارن.
-- ⚠️ الـ plot بيقرا من `convergence_history.json` اللي بيكتبه الـ `runner.py` — لو غيّرت الـ format، نسّق مع Member 4 (الـ runner) وMember 6 (`plot_ma_convergence` بيقرا نفس الملف).
+أفكار للتحسين تقيسها (واحدة واحدة):
+1. **الـ default يبقى `replace_worst`** (أو تتأكد إنه أحسن على الـ 8 puzzles).
+2. **Restart / random immigrants** لما الـ stagnation تعدّي 30–50 generation بدل ما الـ GA يقف عند 100.
+3. **Diversity:** منع الأفراد المتطابقة في الـ population.
+4. **Adaptive mutation:** رفع الـ mutation rate تدريجيًا لما الـ penalty ما يتحسنش (بالاتفاق مع Member 5).
+5. **حجم الـ tournament** (2 / 3 / 5) كجزء من الـ selection pressure.
 
-### 5) [Extra] CLI — `cli.py`
-- **الموجود:** `--file --id --solver {backtracking,genetic,memetic,all} --time-limit --population --generations --seed` + وضع interactive (`run_interactive`) + جدول مقارنة.
-- **الناقص:** مفيش flags للـ operators والـ rates، يعني من الـ CLI مينفعش تجرّب غير الإعدادات الافتراضية.
-- **المطلوب:** ضيف `--selection --crossover --mutation --survivor --mutation-rate --crossover-rate --elitism --tournament-size --stagnation-limit` (مع `choices=` من الثوابت في `genetic.py`: `SELECTION_METHODS`, `CROSSOVER_METHODS`, `MUTATION_METHODS`, `SURVIVOR_METHODS`)، ومرّرهم لـ `GeneticSolver`/`MemeticSolver` في `run_solver`، وراجع الـ interactive menu لو محتاج يعرضهم.
-- ⚠️ الـ GUI (Members 1 و2) هو اللي بيحتاج نفس الـ operators في الـ inputs — شارك معاهم نفس الأسماء.
+⚠️ أي تغيير في الـ main loop هيأثر على الـ MA كمان، فشغّل `tests/test_solvers.py` وقارن الـ MA قبل وبعد. وأي تغيير في الأوزان بيتم مع Member 3.
 
 ### Shared) ورقة بحثية + قسمك في الـ report + دورك
-- ورقة literature واحدة عن جزئك (crossover / mutation operators في الـ GA للـ constraint satisfaction أو binary-coded GAs) — القسم 4.5 + reference [5].
-- اكتب قسمك في الـ report (الـ operators في 6.2 + جزء crossover/mutation في الـ Discussion 6.5) واذكر دورك صراحة (الـ cover sheet بيخصم 70–100% من اللي مشاركش).
+- ورقة literature واحدة عن جزئك (selection schemes / elitism / replacement strategies في الـ GA) — القسم 4.4 + reference [4].
+- اكتب قسمك في الـ report (6.2 جزء الـ selection والـ survivors + جزء selection/elitism/population في الـ Discussion 6.5) واذكر دورك صراحة (الـ cover sheet بيخصم 70–100% من اللي مشاركش).
 - لازم تفهم الـ pipeline كله بشكل عام: أي حد ممكن يتسأل في المناقشة الفردية.
 
 ---
 
 ## Benchmark Issue اللي إنت شريك فيه
-**الـ GA بيفشل على `medium_7x7_01` وعلى الـ 10x10** (مع Members 3 و4). الدليل المبدئي فوق بيقول إن خفض الـ mutation rate من 0.05 لـ 0.01 أو استخدام `swap` يحسّن النتيجة كتير، وده أسرع طريق للتحسين.
+**الـ GA بيفشل على `medium_7x7_01` وعلى الـ 10x10** (مع Members 3 و5).
 
 ---
 
 ## Definition of Done
-- [ ] الـ crossover والـ mutation موثّقين، واسم `single_point`/`1_point` موحّد
-- [ ] مقارنة الـ mutation بشدّة موحّدة (مش rate مختلف المعنى)
-- [ ] تجارب crossover/mutation بعدة seeds (متوسط + انحراف معياري)، والـ Discussion متعدّل حسب النتايج الجديدة
+- [ ] الـ GA main loop موثّق ومطابق للـ flowchart
+- [ ] الـ 3 selection methods والـ 3 survivor methods موثّقين مع تبرير نتايجهم
+- [ ] تجارب selection/elitism/population بعدة seeds (متوسط + انحراف معياري)
 - [ ] تحسين واضح بالأرقام في فشل الـ GA (7x7 #1 على الأقل)
-- [ ] plot الـ GA منفصل وواضح
-- [ ] الـ CLI بيدعم الـ operators والـ rates
+- [ ] `ablation_study.csv` والـ plots متولّدين ومتحطين في `results/`
 - [ ] ورقة literature + قسمك + دورك في الـ report
 - [ ] تقدر تشرح الـ pipeline كله
